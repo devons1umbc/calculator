@@ -283,6 +283,39 @@
         let operator = null;
         let shouldResetDisplay = false;
         let history = [];
+        let hasError = false;
+
+        const MAX_INPUT_LENGTH = 16;   // longest number a user can type
+        const MAX_PRECISION = 12;      // significant digits kept in results
+
+        function showError(message) {
+            hasError = true;
+            currentNumber = message;
+            operator = null;
+            previousNumber = '';
+            shouldResetDisplay = true;
+            updateDisplay();
+        }
+
+        function clearErrorIfNeeded() {
+            if (hasError) clearDisplay();
+        }
+
+        // Turns a raw JS number into a safe display string.
+        // Returns null when the value is not finite (overflow / NaN / Infinity).
+        function formatResult(result) {
+            if (!isFinite(result)) return null;
+            // Round to MAX_PRECISION significant digits to kill float noise
+            // (e.g. 0.1 + 0.2 = 0.30000000000000004 becomes 0.3)
+            let rounded = parseFloat(result.toPrecision(MAX_PRECISION));
+            if (rounded === 0) rounded = 0; // normalize -0 to 0
+            const abs = Math.abs(rounded);
+            // Use exponential notation for very large or very small numbers
+            if (abs !== 0 && (abs >= 1e12 || abs < 1e-9)) {
+                return rounded.toExponential(6).replace(/\.?0+e/, 'e');
+            }
+            return rounded.toString();
+        }
 
         function updateDisplay() {
             display.textContent = currentNumber;
@@ -327,6 +360,7 @@
         }
 
         function appendNumber(num) {
+            clearErrorIfNeeded();
             if (shouldResetDisplay) {
                 currentNumber = '0';
                 shouldResetDisplay = false;
@@ -334,16 +368,23 @@
             if (currentNumber === '0' && num !== '.') {
                 currentNumber = num;
             } else {
+                // Edge case: only one decimal point per number
                 if (num === '.' && currentNumber.includes('.')) return;
+                // Edge case: cap input length so the display doesn't overflow
+                const limit = currentNumber.startsWith('-') ? MAX_INPUT_LENGTH + 1 : MAX_INPUT_LENGTH;
+                if (currentNumber.length >= limit) return;
                 currentNumber += num;
             }
             updateDisplay();
         }
 
         function setOperator(op) {
+            clearErrorIfNeeded();
             if (operator && !shouldResetDisplay) {
                 calculate();
             }
+            // Edge case: don't chain from an error result
+            if (hasError) return;
             previousNumber = currentNumber;
             operator = op;
             shouldResetDisplay = true;
@@ -352,10 +393,16 @@
         function calculate() {
             if (!operator || previousNumber === '') return;
 
-            let result;
             const prev = parseFloat(previousNumber);
             const current = parseFloat(currentNumber);
 
+            // Edge case: operands must be valid, finite numbers
+            if (!isFinite(prev) || !isFinite(current)) {
+                showError('Error');
+                return;
+            }
+
+            let result;
             switch (operator) {
                 case '+':
                     result = prev + current;
@@ -367,12 +414,9 @@
                     result = prev * current;
                     break;
                 case '÷':
+                    // Edge case: division by zero
                     if (current === 0) {
-                        currentNumber = 'Error';
-                        updateDisplay();
-                        operator = null;
-                        previousNumber = '';
-                        shouldResetDisplay = true;
+                        showError('Div by 0');
                         return;
                     }
                     result = prev / current;
@@ -381,8 +425,15 @@
                     return;
             }
 
+            // Edge case: overflow / Infinity / NaN results (e.g. huge multiplications)
+            const formatted = formatResult(result);
+            if (formatted === null) {
+                showError('Overflow');
+                return;
+            }
+
             const expression = `${previousNumber} ${operator} ${currentNumber}`;
-            currentNumber = result.toString();
+            currentNumber = formatted;
             operator = null;
             previousNumber = '';
             shouldResetDisplay = true;
@@ -395,10 +446,12 @@
             previousNumber = '';
             operator = null;
             shouldResetDisplay = false;
+            hasError = false;
             updateDisplay();
         }
 
         function deleteLast() {
+            clearErrorIfNeeded();
             if (currentNumber.length > 1) {
                 currentNumber = currentNumber.slice(0, -1);
             } else {
@@ -408,7 +461,13 @@
         }
 
         function percentage() {
-            currentNumber = (parseFloat(currentNumber) / 100).toString();
+            clearErrorIfNeeded();
+            const value = parseFloat(currentNumber);
+            // Edge case: % of a non-numeric or huge value
+            if (!isFinite(value)) return;
+            const formatted = formatResult(value / 100);
+            if (formatted === null) return;
+            currentNumber = formatted;
             updateDisplay();
         }
 
